@@ -1,1 +1,495 @@
 
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Пасьянс Паук</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+margin:0;
+background:#075b3b;
+color:#fff;
+font-family:Arial,sans-serif;
+min-height:100vh
+}
+header{
+padding:12px 8px;
+text-align:center;
+background:#064a31
+}
+h1{font-size:22px;margin:3px 0 9px}
+.stats{
+display:flex;
+justify-content:center;
+gap:16px;
+font-size:14px;
+flex-wrap:wrap
+}
+.controls{
+display:flex;
+gap:7px;
+justify-content:center;
+padding:10px;
+flex-wrap:wrap
+}
+button{
+border:0;
+border-radius:9px;
+padding:10px 12px;
+background:#f3e6c7;
+color:#173b2a;
+font-weight:bold;
+font-size:14px
+}
+#board{
+padding:4px;
+display:grid;
+grid-template-columns:repeat(10,minmax(0,1fr));
+gap:3px;
+max-width:850px;
+margin:auto
+}
+.pile{
+position:relative;
+min-height:48vh;
+border-radius:4px;
+background:#064b32
+}
+.card{
+width:100%;
+aspect-ratio:0.68;
+background:#fff;
+color:#151515;
+border-radius:4px;
+border:1px solid #ddd;
+position:relative;
+font-weight:bold;
+box-shadow:0 1px 2px #0005;
+overflow:hidden;
+touch-action:manipulation;
+font-size:clamp(8px,2.6vw,16px)
+}
+.card.back{
+background:repeating-linear-gradient(
+45deg,#173e85,#173e85 4px,
+#f1f1f1 4px,#f1f1f1 6px
+);
+border:2px solid white
+}
+.card.face{cursor:pointer}
+.card.selected{
+outline:3px solid #ffd34f;
+z-index:5
+}
+.rank{
+position:absolute;
+left:2px;
+top:2px;
+line-height:1.05
+}
+.suit{font-size:1.25em}
+.empty{
+height:45px;
+border:1px dashed #9ac8ad;
+border-radius:4px
+}
+#bottom{
+max-width:850px;
+margin:8px auto;
+padding:0 8px;
+display:flex;
+justify-content:space-between;
+align-items:center
+}
+#stock{display:flex;gap:3px;align-items:center}
+.stock-card{
+width:34px;
+height:48px;
+border:2px solid #fff;
+border-radius:4px;
+background:repeating-linear-gradient(
+45deg,#173e85,#173e85 4px,
+#f1f1f1 4px,#f1f1f1 6px
+)
+}
+#message{
+text-align:center;
+min-height:24px;
+font-size:14px;
+padding:3px
+}
+@media(min-width:600px){
+.card{font-size:15px}
+.pile{min-height:560px}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<h1>🕷️ Пасьянс Паук</h1>
+<div class="stats">
+<span>Ходы: <b id="moves">0</b></span>
+<span>Время: <b id="time">00:00</b></span>
+<span>Собрано: <b id="sets">0</b>/8</span>
+</div>
+</header>
+
+<div class="controls">
+<button onclick="newGame()">🔄 Новая игра</button>
+<button onclick="undo()">↩️ Отменить</button>
+<button onclick="hint()">💡 Подсказка</button>
+</div>
+
+<div id="message">
+Выберите открытую карту, затем столбец назначения.
+</div>
+
+<div id="board"></div>
+
+<div id="bottom">
+<div><b>Колода:</b> <span id="stockCount">50</span></div>
+<button onclick="deal()">🂠 Раздать карты</button>
+</div>
+
+<script>
+const RANKS=[
+'A','2','3','4','5','6','7',
+'8','9','10','J','Q','K'
+];
+
+let piles=[];
+let stock=[];
+let moves=0;
+let sets=0;
+let selected=null;
+let history=[];
+let seconds=0;
+let timer=null;
+
+const board=document.getElementById('board');
+
+function shuffledDeck(){
+let d=[];
+
+for(let n=0;n<8;n++){
+for(let r=1;r<=13;r++){
+d.push({r,face:false});
+}
+}
+
+for(let i=d.length-1;i>0;i--){
+let j=Math.floor(Math.random()*(i+1));
+[d[i],d[j]]=[d[j],d[i]];
+}
+
+return d;
+}
+
+function newGame(){
+piles=Array.from({length:10},()=>[]);
+let d=shuffledDeck();
+
+for(let p=0;p<10;p++){
+let count=p<4?6:5;
+
+for(let k=0;k<count;k++){
+let c=d.pop();
+c.face=(k===count-1);
+piles[p].push(c);
+}
+}
+
+stock=d;
+moves=0;
+sets=0;
+seconds=0;
+selected=null;
+history=[];
+
+document.getElementById('message').textContent=
+'Выберите открытую карту, затем столбец назначения.';
+
+render();
+
+if(timer)clearInterval(timer);
+
+timer=setInterval(()=>{
+seconds++;
+
+document.getElementById('time').textContent=
+String(Math.floor(seconds/60)).padStart(2,'0')+
+':'+
+String(seconds%60).padStart(2,'0');
+
+},1000);
+}
+
+function rank(c){
+return RANKS[c.r-1];
+}
+
+function save(){
+history.push(JSON.stringify({
+piles,stock,moves,sets,seconds
+}));
+
+if(history.length>30)history.shift();
+}
+
+function undo(){
+if(!history.length){
+say('Пока нечего отменять.');
+return;
+}
+
+let s=JSON.parse(history.pop());
+
+piles=s.piles;
+stock=s.stock;
+moves=s.moves;
+sets=s.sets;
+seconds=s.seconds;
+selected=null;
+
+render();
+say('Ход отменён.');
+}
+
+function say(t){
+document.getElementById('message').textContent=t;
+}
+
+function render(){
+board.innerHTML='';
+
+piles.forEach((pile,pi)=>{
+let col=document.createElement('div');
+col.className='pile';
+col.dataset.pile=pi;
+
+if(!pile.length){
+let e=document.createElement('div');
+e.className='empty';
+col.appendChild(e);
+}
+
+pile.forEach((c,ci)=>{
+let el=document.createElement('div');
+
+el.className='card '+(c.face?'face':'back');
+
+if(selected&&selected.p===pi&&selected.i===ci){
+el.classList.add('selected');
+}
+
+if(c.face){
+el.innerHTML=
+'<span class="rank">'+rank(c)+
+'<br><span class="suit">♠</span></span>';
+
+el.onclick=()=>choose(pi,ci);
+}else{
+el.onclick=()=>say('Эта карта закрыта.');
+}
+
+el.style.marginTop=
+ci===0?'0':'-'.concat(c.face?'2':'10','px');
+
+el.style.zIndex=ci+1;
+
+col.appendChild(el);
+});
+
+col.onclick=(ev)=>{
+if(ev.target===col||ev.target.classList.contains('empty')){
+destination(pi);
+}
+};
+
+board.appendChild(col);
+});
+
+document.getElementById('moves').textContent=moves;
+document.getElementById('sets').textContent=sets;
+document.getElementById('stockCount').textContent=stock.length;
+}
+
+function choose(p,i){
+if(selected){
+
+if(selected.p===p&&selected.i===i){
+selected=null;
+render();
+return;
+}
+
+if(selected.p===p&&i>selected.i){
+selected={p,i};
+render();
+return;
+}
+
+destination(p);
+return;
+}
+
+let pile=piles[p];
+
+if(!pile[i].face){
+say('Выберите открытую карту.');
+return;
+}
+
+for(let k=i;k<pile.length-1;k++){
+if(pile[k].r!==pile[k+1].r+1){
+say('Можно переносить только последовательность по убыванию.');
+return;
+}
+}
+
+selected={p,i};
+render();
+
+say('Теперь выберите столбец, куда перенести карты.');
+}
+
+function destination(to){
+if(!selected)return;
+
+let from=selected.p;
+let idx=selected.i;
+
+if(from===to){
+selected=null;
+render();
+return;
+}
+
+let src=piles[from];
+let dst=piles[to];
+let card=src[idx];
+
+if(!card||!card.face){
+selected=null;
+render();
+return;
+}
+
+if(dst.length&&dst[dst.length-1].r!==card.r+1){
+say('Кладите карту на карту на один ранг старше.');
+return;
+}
+
+save();
+
+let moving=src.splice(idx);
+dst.push(...moving);
+
+if(src.length&&!src[src.length-1].face){
+src[src.length-1].face=true;
+}
+
+moves++;
+selected=null;
+
+checkSet(to);
+render();
+
+say('Хороший ход!');
+}
+
+function checkSet(p){
+let a=piles[p];
+
+if(a.length>=13){
+let tail=a.slice(-13);
+
+let ok=
+tail[0].r===13&&
+tail[12].r===1&&
+tail.every(c=>c.face)&&
+tail.every((c,i)=>i===0||tail[i-1].r===c.r+1);
+
+if(ok){
+a.splice(-13);
+sets++;
+
+if(a.length&&!a[a.length-1].face){
+a[a.length-1].face=true;
+}
+
+say('🎉 Собрана полная последовательность!');
+
+if(sets===8){
+say('🏆 Победа! Вы собрали все 8 последовательностей!');
+clearInterval(timer);
+}
+}
+}
+}
+
+function deal(){
+if(!stock.length){
+say('Колода закончилась.');
+return;
+}
+
+if(piles.some(p=>p.length===0)){
+say('Сначала заполните пустые столбцы.');
+return;
+}
+
+save();
+
+for(let p=0;p<10;p++){
+let c=stock.pop();
+c.face=true;
+piles[p].push(c);
+}
+
+moves++;
+selected=null;
+
+render();
+
+say('Карты розданы.');
+}
+
+function hint(){
+if(selected){
+say('Перенесите выбранные карты на столбец с картой на один ранг старше.');
+return;
+}
+
+for(let p=0;p<10;p++){
+let a=piles[p];
+
+if(!a.length)continue;
+
+let c=a[a.length-1];
+
+for(let q=0;q<10;q++){
+if(p===q)continue;
+
+let b=piles[q];
+
+if(!b.length||b[b.length-1].r===c.r+1){
+say('Подсказка: попробуйте перенести верхнюю карту столбца '+(p+1)+' в столбец '+(q+1)+'.');
+return;
+}
+}
+}
+
+say(stock.length?'Можно раздать новый ряд из колоды.':'Нет доступных ходов.');
+}
+
+newGame();
+</script>
+
+</body>
+</html>
